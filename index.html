@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Calcolatore Disinvestimenti Parziali</title>
+  <style>
+    :root{
+      --primary:#2563eb;
+      --bg:#0b1220;
+      --card:#111827;
+      --muted:#9ca3af;
+      --text:#e5e7eb;
+      --accent:#22c55e;
+    }
+    *{box-sizing:border-box}
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+      margin: 0; padding: 24px;
+      background: linear-gradient(180deg, #0b1220 0%, #0f172a 100%);
+      color: var(--text);
+    }
+    h1 { margin: 0 0 16px; font-size: 22px; }
+    .wrap{max-width:1080px;margin:0 auto;}
+    .card{
+      background: var(--card);
+      border: 1px solid #1f2937;
+      border-radius: 18px;
+      padding: 16px;
+      box-shadow: 0 10px 30px rgba(0,0,0,.25);
+    }
+    .grid{display:grid;grid-template-columns:1fr;gap:12px}
+    @media(min-width:880px){.grid{grid-template-columns: 1.3fr .7fr;}}
+    label{display:block;font-size:13px;color:#cbd5e1;margin-bottom:6px}
+    input{
+      width:100%;padding:10px 12px;border-radius:12px;border:1px solid #334155;
+      background:#0b1220;color:var(--text);outline:none;
+    }
+    input:focus{border-color:#64748b}
+    .row{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+    .row3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+    .btn{
+      display:inline-flex;align-items:center;gap:8px;
+      padding:10px 14px;border-radius:12px;background:var(--primary);color:white;
+      border:none;cursor:pointer;font-weight:600;margin-top:4px
+    }
+    .btn:disabled{opacity:.6;cursor:not-allowed}
+    .muted{color:var(--muted);font-size:12px}
+    canvas{width:100%!important;height:360px!important;background:#0b1220;border-radius:14px;border:1px solid #334155}
+    table{width:100%;border-collapse:collapse;margin-top:12px;border-radius:12px;overflow:hidden}
+    th,td{padding:8px 10px;text-align:right;border-bottom:1px solid #1f2937;font-variant-numeric:tabular-nums}
+    th{background:#0b1220;color:#cbd5e1;position:sticky;top:0}
+    td:first-child, th:first-child{text-align:center}
+    .pill{display:inline-block;padding:4px 10px;border-radius:999px;background:#0b1220;border:1px solid #334155;font-size:12px}
+    .ok{color:var(--accent)}
+    .warn{color:#f59e0b}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Calcolatore Disinvestimenti Parziali <span class="muted">| con grafico</span></h1>
+    <div class="grid">
+      <div class="card">
+        <div class="row3">
+          <div>
+            <label>Capitale investito iniziale (€)</label>
+            <input type="number" id="capitale" value="100000" min="0" step="100">
+          </div>
+          <div>
+            <label>Rendimento medio annuo (%)</label>
+            <input type="number" id="rendimento" value="5" step="0.1">
+          </div>
+          <div>
+            <label>Inflazione attesa annua (%)</label>
+            <input type="number" id="inflazione" value="2" step="0.1">
+          </div>
+        </div>
+        <div class="row3" style="margin-top:10px">
+          <div>
+            <label>Tasso di prelievo annuo (% sul capitale iniziale, indicizzato all'inflazione)</label>
+            <input type="number" id="prelievo" value="4" step="0.1">
+          </div>
+          <div>
+            <label>Tasse sul prelievo (%)</label>
+            <input type="number" id="tasse" value="26" step="0.1">
+          </div>
+          <div>
+            <label>Orizzonte massimo (anni)</label>
+            <input type="number" id="anniMax" value="100" min="1" max="120">
+          </div>
+        </div>
+        <button class="btn" id="btnCalcola">Calcola</button>
+        <div class="muted" style="margin-top:8px">
+          Il prelievo è calcolato come % del capitale iniziale, poi <em>adeguato all'inflazione</em> ogni anno (stile “regola del 4%”).
+        </div>
+        <div id="summary" style="margin-top:12px"></div>
+        <canvas id="chart"></canvas>
+      </div>
+      <div class="card">
+        <div id="tabWrap" style="max-height:520px;overflow:auto">
+          <table id="table">
+            <thead>
+              <tr>
+                <th>Anno</th>
+                <th>Capitale Inizio</th>
+                <th>Prelievo Lordo</th>
+                <th>Prelievo Netto</th>
+                <th>Capitale Fine</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script>
+    const fmt = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+    const fmt2 = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    let chart;
+
+    function simula({capitale0, inflazione, tassoPrelievo, tasse, rendimento, anniMax}){
+      let anno = 0;
+      let capitale = capitale0;
+      let prelievoLordo = capitale0 * tassoPrelievo;
+      const rows = [];
+      while (capitale > 0 && anno < anniMax){
+        anno++;
+        const capStart = capitale;
+        const prelievoNetto = prelievoLordo * (1 - tasse);
+        capitale = Math.max(0, capitale - prelievoLordo);
+        capitale = capitale * (1 + rendimento);
+        rows.push({
+          anno,
+          capStart,
+          prelievoLordo,
+          prelievoNetto,
+          capEnd: capitale
+        });
+        prelievoLordo = prelievoLordo * (1 + inflazione);
+      }
+      return rows;
+    }
+
+    function render(){
+      const capitale0 = parseFloat(document.getElementById('capitale').value || '0');
+      const inflazione = parseFloat(document.getElementById('inflazione').value || '0')/100;
+      const tassoPrelievo = parseFloat(document.getElementById('prelievo').value || '0')/100;
+      const tasse = parseFloat(document.getElementById('tasse').value || '0')/100;
+      const rendimento = parseFloat(document.getElementById('rendimento').value || '0')/100;
+      const anniMax = parseInt(document.getElementById('anniMax').value || '100', 10);
+
+      if(isNaN(capitale0) || capitale0 <= 0){ alert('Inserisci un capitale iniziale valido.'); return; }
+
+      const data = simula({capitale0, inflazione, tassoPrelievo, tasse, rendimento, anniMax});
+
+      // Summary
+      const esaurito = data.length < anniMax && data.length > 0 && data[data.length-1].capEnd <= 0;
+      const anni = data.length;
+      const pillClass = esaurito ? 'warn' : 'ok';
+      document.getElementById('summary').innerHTML = `
+        <span class="pill ${pillClass}">${esaurito ? 'Si esaurisce' : 'Non si esaurisce'}</span>
+        ${esaurito ? ' dopo ' + anni + ' anni.' : ' entro ' + anni + ' anni.'}
+        &nbsp; • &nbsp; Prelievo iniziale netto: <b>${fmt.format((capitale0 * tassoPrelievo) * (1 - tasse))}</b>
+      `;
+
+      // Tabella
+      const tbody = document.querySelector('#table tbody');
+      tbody.innerHTML = '';
+      data.forEach(r => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${r.anno}</td>
+          <td>${fmt.format(r.capStart)}</td>
+          <td>${fmt.format(r.prelievoLordo)}</td>
+          <td>${fmt.format(r.prelievoNetto)}</td>
+          <td>${fmt.format(r.capEnd)}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      // Grafico
+      const labels = data.map(r => r.anno);
+      const capEnd = data.map(r => r.capEnd);
+      const prelievi = data.map(r => r.prelievoNetto);
+
+      const ctx = document.getElementById('chart').getContext('2d');
+      if(chart){ chart.destroy(); }
+      chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Capitale a fine anno (€)',
+              data: capEnd,
+              tension: 0.2,
+              borderWidth: 2,
+              pointRadius: 0
+            },
+            {
+              label: 'Prelievo netto (€)',
+              data: prelievi,
+              tension: 0.2,
+              borderDash: [6,4],
+              borderWidth: 2,
+              pointRadius: 0,
+              yAxisID: 'y1'
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          interaction: { mode: 'index', intersect: false },
+          scales: {
+            y: {
+              beginAtZero: true,
+              ticks: { callback: v => fmt.format(v) }
+            },
+            y1: {
+              position: 'right',
+              grid: { drawOnChartArea: false },
+              ticks: { callback: v => fmt.format(v) }
+            },
+            x: { ticks: { callback: v => 'Anno ' + labels[v] } }
+          },
+          plugins: {
+            legend: { labels: { color: '#e5e7eb' } },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => ctx.dataset.label + ': ' + fmt.format(ctx.parsed.y)
+              }
+            }
+          }
+        }
+      });
+    }
+
+    document.getElementById('btnCalcola').addEventListener('click', render);
+    // Calcolo iniziale
+    render();
+  </script>
+</body>
+</html>
